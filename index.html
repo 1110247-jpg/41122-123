@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>可愛跳跳貓咪 (橫向版)</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap');
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f8ff; /* 淺藍色天空背景 */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            overflow: hidden;
+            user-select: none; /* 防止手機選中文字 */
+        }
+
+        #game-container {
+            width: 100%;
+            max-width: 400px; /* 遊戲區域最大寬度 */
+            aspect-ratio: 9 / 16; /* 接近手機螢幕的比例 */
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+            border-radius: 12px;
+            overflow: hidden;
+            position: relative;
+            background-color: #e6f7ff; /* 更亮的背景 */
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        #ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            padding: 10px;
+            box-sizing: border-box;
+            color: #333;
+            font-weight: 700;
+            display: flex;
+            justify-content: space-between;
+            pointer-events: none; /* 讓點擊穿透到 canvas */
+            z-index: 5;
+        }
+
+        #score-display {
+            background: rgba(255, 255, 255, 0.7);
+            padding: 5px 10px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+        }
+
+        #message-box {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 16px;
+            padding: 30px 40px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+            text-align: center;
+            display: none; /* 初始隱藏 */
+            z-index: 10;
+        }
+
+        #message-box h2 {
+            color: #ff8c00; /* 亮橘色 */
+            margin-top: 0;
+            font-size: 1.8rem;
+        }
+        
+        #message-box p {
+            color: #555;
+            margin-bottom: 20px;
+        }
+
+        #message-box button {
+            background-color: #ffa500; /* 橘色按鈕 */
+            color: white;
+            border: none;
+            padding: 12px 25px;
+            font-size: 1.1rem;
+            font-weight: 700;
+            border-radius: 25px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            box-shadow: 0 4px #e69500;
+        }
+
+        #message-box button:hover {
+            background-color: #ff8c00;
+        }
+        
+        #message-box button:active {
+            box-shadow: 0 1px #e69500;
+            transform: translateY(3px);
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    
+    <div id="ui-overlay">
+        <div id="score-display">分數: 0</div>
+    </div>
+
+    <div id="message-box">
+        <h2 id="message-title">可愛跳跳貓咪 (橫向版)</h2>
+        <p id="message-text">**點擊/觸摸螢幕** 或 **按空白鍵** 來讓貓咪跳躍！<br>穿過縫隙挑戰最高分。</p>
+        <button id="startButton">開始遊戲</button>
+    </div>
+</div>
+
+<script>
+    // Constants and Initialization
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const messageBox = document.getElementById('message-box');
+    const startButton = document.getElementById('startButton');
+    const scoreDisplay = document.getElementById('score-display');
+    
+    let isRunning = false;
+    let score = 0;
+    let highscore = 0;
+    let animationFrameId;
+
+    // 遊戲物理常數 (橫向版)
+    const GRAVITY = 0.4; // 重力 (較小，手感更穩定)
+    const FLAP_VELOCITY = -5; // 輕跳/拍打的向上衝量 (負值向上，較小)
+    const PLAYER_X = 80; // 玩家的固定水平位置 (距離左邊)
+    const WALL_SPEED = 3; // 牆壁向左移動的速度
+    const WALL_WIDTH = 50; // 牆壁厚度 (已從 30 增加到 50)
+    const GAP_HEIGHT = 120; // 縫隙高度
+    const WALL_SPACING = 200; // 兩堵牆之間的水平間距
+
+    // 雲朵相關常數
+    const CLOUD_SPEED_FACTOR = 0.3; // 雲朵移動速度是牆壁的幾倍
+    const CLOUD_SPAWN_INTERVAL = 1500; // 雲朵生成間隔 (毫秒)
+    let lastCloudSpawnTime = 0;
+    let clouds = []; // 雲朵陣列
+
+    // 太陽相關常數
+    const SUN_RADIUS = 30; // 太陽半徑
+    const SUN_X_OFFSET = 60; // 太陽距離右邊的距離
+    const SUN_Y_OFFSET = 60; // 太陽距離頂部的距離
+
+    // 海洋相關常數
+    const SEA_HEIGHT = 50; // 海洋的高度
+    const SEA_SPEED_FACTOR = 0.8; // 海洋移動速度是牆壁的幾倍
+    let seaX = 0; // 海洋的X軸偏移量
+
+    // Player Object (The Cat)
+    let player = {
+        x: PLAYER_X, 
+        y: 0,
+        width: 38,  // 小貓寬度
+        height: 35, // 小貓高度
+        vy: 0, // 垂直速度
+        canFlap: true, // 用於防止鍵盤按住時連續跳躍 (Debounce)
+    };
+
+    // 牆壁陣列
+    let walls = [];
+
+    // --- Utility Functions ---
+
+    // 生成單個牆壁
+    function createWall() {
+        const minGapY = 50;
+        const maxGapY = canvas.height - GAP_HEIGHT - 50 - SEA_HEIGHT; // 考慮海洋高度
+        const gapY = Math.random() * (maxGapY - minGapY) + minGapY;
+
+        const x = canvas.width + WALL_WIDTH + 10; 
+        
+        return {
+            x: x,
+            gapY: gapY, 
+            gapHeight: GAP_HEIGHT,
+            width: WALL_WIDTH,
+            passed: false 
+        };
+    }
+
+    // 初始化牆壁
+    function initializeWalls() {
+        walls = [];
+        for(let i = 0; i < 3; i++) {
+            const wall = createWall();
+            wall.x = canvas.width + WALL_SPACING + i * WALL_SPACING;
+            walls.push(wall);
+        }
+    }
+
+    // 生成單個雲朵
+    function createCloud() {
+        const cloudWidth = Math.random() * 80 + 50; 
+        const cloudHeight = cloudWidth * (Math.random() * 0.4 + 0.5); 
+        const y = Math.random() * (canvas.height * 0.6) + 20; 
+        const opacity = Math.random() * 0.3 + 0.4; 
+
+        return {
+            x: canvas.width + cloudWidth, 
+            y: y,
+            width: cloudWidth,
+            height: cloudHeight,
+            opacity: opacity,
+            speed: WALL_SPEED * CLOUD_SPEED_FACTOR * (Math.random() * 0.5 + 0.8) 
+        };
+    }
+
+    // 初始化雲朵
+    function initializeClouds() {
+        clouds = [];
+        for (let i = 0; i < 3; i++) {
+            const cloud = createCloud();
+            cloud.x = Math.random() * canvas.width; 
+            clouds.push(cloud);
+        }
+    }
+
+
+    // --- Game Object Drawing ---
+
+    // 繪製小貓
+    function drawPlayer() {
+        ctx.save();
+        
+        const bodyRadiusX = player.width / 2;
+        const bodyRadiusY = player.height / 2;
+        const centerX = player.x + bodyRadiusX;
+        const centerY = player.y + bodyRadiusY;
+
+        let bodyRotation = Math.min(20, Math.max(-20, player.vy * 2)); 
+        
+        ctx.translate(centerX, centerY);
+        ctx.rotate(bodyRotation * Math.PI / 180); 
+        
+        // 身體 (橢圓形)
+        ctx.beginPath();
+        ctx.ellipse(0, 0, bodyRadiusX, bodyRadiusY, 0, 0, 2 * Math.PI);
+        ctx.fillStyle = '#f5deb3'; 
+        ctx.fill();
+        ctx.strokeStyle = '#d2b48c'; 
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // 臉部
+        ctx.beginPath();
+        ctx.ellipse(bodyRadiusX * 0.6, 0, bodyRadiusX * 0.4, bodyRadiusY * 0.5, 0, 0, 2 * Math.PI);
+        ctx.fillStyle = '#fffacd'; 
+        ctx.fill();
+        ctx.strokeStyle = '#e0d8bf';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // 眼睛
+        ctx.fillStyle = '#333';
+        const eyeY = -bodyRadiusY / 4;
+        const eyeSize = 2.5;
+        
+        ctx.beginPath();
+        ctx.arc(bodyRadiusX * 0.3, eyeY, eyeSize, 0, Math.PI * 2);
+        ctx.fill();
+        
+        ctx.beginPath();
+        ctx.arc(bodyRadiusX * 0.7, eyeY, eyeSize, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 鼻子
+        ctx.beginPath();
+        ctx.arc(bodyRadiusX * 0.6, eyeY + bodyRadiusY / 2.5, 2, 0, Math.PI * 2); 
+        ctx.fillStyle = '#ffb6c1'; 
+        ctx.fill();
+
+        // 嘴巴 (V形嘴)
+        ctx.beginPath();
+        ctx.moveTo(bodyRadiusX * 0.6, eyeY + bodyRadiusY / 2.5 + 2); 
+        ctx.lineTo(bodyRadiusX * 0.5, eyeY + bodyRadiusY / 1.5);
+        ctx.moveTo(bodyRadiusX * 0.6, eyeY + bodyRadiusY / 2.5 + 2);
+        ctx.lineTo(bodyRadiusX * 0.7, eyeY + bodyRadiusY / 1.5);
+        ctx.strokeStyle = '#a0522d'; 
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // 鬍鬚
+        ctx.strokeStyle = '#a0522d';
+        ctx.lineWidth = 1;
+        // 左側鬍鬚
+        ctx.beginPath();
+        ctx.moveTo(bodyRadiusX * 0.4, eyeY + bodyRadiusY / 2.5);
+        ctx.lineTo(bodyRadiusX * 0.1, eyeY + bodyRadiusY / 2.5 - 5);
+        ctx.moveTo(bodyRadiusX * 0.4, eyeY + bodyRadiusY / 2.5);
+        ctx.lineTo(bodyRadiusX * 0.1, eyeY + bodyRadiusY / 2.5 + 5);
+        ctx.stroke();
+        // 右側鬍鬚
+        ctx.beginPath();
+        ctx.moveTo(bodyRadiusX * 0.8, eyeY + bodyRadiusY / 2.5);
+        ctx.lineTo(bodyRadiusX * 1.1, eyeY + bodyRadiusY / 2.5 - 5);
+        ctx.moveTo(bodyRadiusX * 0.8, eyeY + bodyRadiusY / 2.5);
+        ctx.lineTo(bodyRadiusX * 1.1, eyeY + bodyRadiusY / 2.5 + 5);
+        ctx.stroke();
+
+        // 尖尖的耳朵 (左右各一)
+        ctx.fillStyle = '#f5deb3'; 
+        ctx.strokeStyle = '#d2b48c';
+        const earBaseWidth = bodyRadiusX * 0.6;
+        const earHeight = bodyRadiusY * 0.8;
+
+        // 左耳
+        ctx.beginPath();
+        ctx.moveTo(-bodyRadiusX * 0.5, -bodyRadiusY);
+        ctx.lineTo(-bodyRadiusX * 0.5 + earBaseWidth / 2, -bodyRadiusY - earHeight); 
+        ctx.lineTo(-bodyRadiusX * 0.5 + earBaseWidth, -bodyRadiusY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // 右耳
+        ctx.beginPath();
+        ctx.moveTo(bodyRadiusX * 0.5, -bodyRadiusY);
+        ctx.lineTo(bodyRadiusX * 0.5 + earBaseWidth / 2, -bodyRadiusY - earHeight); 
+        ctx.lineTo(bodyRadiusX * 0.5 + earBaseWidth, -bodyRadiusY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // 尾巴 (蓬鬆的)
+        ctx.fillStyle = '#f5deb3';
+        ctx.strokeStyle = '#d2b48c';
+        ctx.beginPath();
+        ctx.moveTo(-bodyRadiusX, 0);
+        ctx.quadraticCurveTo(-bodyRadiusX * 1.8, -bodyRadiusY * 1.0, -bodyRadiusX * 1.0, -bodyRadiusY * 1.2); 
+        ctx.quadraticCurveTo(-bodyRadiusX * 1.5, -bodyRadiusY * 0.5, -bodyRadiusX, 5); 
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+    }
+
+    // 繪製牆壁 (粉色)
+    function drawWall(wall) {
+        ctx.fillStyle = '#ff69b4'; // 亮粉色
+        
+        ctx.fillRect(wall.x, 0, wall.width, wall.gapY);
+        const bottomY = wall.gapY + wall.gapHeight;
+        ctx.fillRect(wall.x, bottomY, wall.width, canvas.height - bottomY);
+    }
+
+    // 繪製雲朵
+    function drawCloud(cloud) {
+        ctx.save();
+        ctx.globalAlpha = cloud.opacity;
+        ctx.fillStyle = '#ffffff'; // 白色雲朵
+
+        ctx.beginPath();
+        ctx.arc(cloud.x, cloud.y, cloud.width * 0.4, 0, Math.PI * 2);
+        ctx.arc(cloud.x + cloud.width * 0.4, cloud.y, cloud.width * 0.5, 0, Math.PI * 2);
+        ctx.arc(cloud.x + cloud.width * 0.7, cloud.y + cloud.height * 0.2, cloud.width * 0.3, 0, Math.PI * 2);
+        ctx.arc(cloud.x + cloud.width * 0.2, cloud.y + cloud.height * 0.3, cloud.width * 0.35, 0, Math.PI * 2);
+        ctx.arc(cloud.x + cloud.width * 0.5, cloud.y - cloud.height * 0.2, cloud.width * 0.45, 0, Math.PI * 2);
+
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+    }
+    
+    // 繪製太陽
+    function drawSun() {
+        const sunX = canvas.width - SUN_X_OFFSET;
+        const sunY = SUN_Y_OFFSET;
+
+        // 太陽主體
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, SUN_RADIUS, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffd700'; // 金黃色
+        ctx.fill();
+
+        // 太陽光芒
+        ctx.strokeStyle = '#ffa500'; // 橘黃色
+        ctx.lineWidth = 3;
+        const numRays = 12; // 光芒數量
+        const rayLength = SUN_RADIUS * 0.6; // 光芒長度
+        const rayGap = SUN_RADIUS * 0.2; // 光芒與太陽的間距
+
+        for (let i = 0; i < numRays; i++) {
+            const angle = (i / numRays) * Math.PI * 2;
+            const startX = sunX + (SUN_RADIUS + rayGap) * Math.cos(angle);
+            const startY = sunY + (SUN_RADIUS + rayGap) * Math.sin(angle);
+            const endX = sunX + (SUN_RADIUS + rayGap + rayLength) * Math.cos(angle);
+            const endY = sunY + (SUN_RADIUS + rayGap + rayLength) * Math.sin(angle);
+
+            ctx.beginPath();
+            ctx.moveTo(startX, startY);
+            ctx.lineTo(endX, endY);
+            ctx.stroke();
+        }
+    }
+
+    // 繪製海洋
+    function drawSea() {
+        const waterLevel = canvas.height - SEA_HEIGHT; 
+        
+        // 1. 繪製深藍色底層水
+        ctx.fillStyle = '#1e90ff'; // 海洋藍
+        ctx.fillRect(0, waterLevel, canvas.width, SEA_HEIGHT);
+
+        // 2. 繪製波浪 (淺藍色，模擬水面)
+        ctx.fillStyle = '#00bfff'; // 深天藍
+        ctx.beginPath();
+        ctx.moveTo(0, waterLevel);
+        
+        const waveLength = 60; // 波長
+        const waveAmplitude = 8; // 波幅
+        
+        // 繪製連續的波峰和波谷
+        for (let x = 0; x <= canvas.width + waveLength; x += 10) {
+            // 使用正弦波形狀，並根據seaX移動，產生動態波浪感
+            const y = waterLevel + waveAmplitude * Math.sin((x + seaX * 0.5) * (Math.PI / waveLength));
+            ctx.lineTo(x, y);
+        }
+
+        ctx.lineTo(canvas.width, canvas.height); // 連接到右下角
+        ctx.lineTo(0, canvas.height); // 連接到左下角
+        ctx.closePath();
+        ctx.fill();
+
+        // 3. 繪製白色泡沫/高光 (增加動態感)
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.5)'; // 白色半透明
+        ctx.beginPath();
+        const foamAmplitude = 4;
+        const foamOffset = 5;
+
+        for (let x = 0; x <= canvas.width + waveLength; x += 20) {
+             const y = waterLevel + foamOffset + foamAmplitude * Math.sin((x + seaX * 0.8) * (Math.PI / waveLength));
+            ctx.lineTo(x, y);
+        }
+        
+        ctx.lineTo(canvas.width, canvas.height);
+        ctx.lineTo(0, canvas.height);
+        ctx.closePath();
+        ctx.fill();
+    }
+
+
+    // --- Game Logic Updates ---
+    
+    // 檢查矩形碰撞 (用於檢查小貓與牆壁的碰撞)
+    function checkCollision(r1, r2) {
+        return r1.x < r2.x + r2.width &&
+               r1.x + r1.width > r2.x &&
+               r1.y < r2.y + r2.height &&
+               r1.y + r1.height > r2.y;
+    }
+
+
+    function updatePhysics(currentTime) {
+        
+        // 1. 玩家垂直運動
+        player.vy += GRAVITY;
+        player.y += player.vy;
+
+        // 2. 牆壁水平移動
+        walls.forEach(wall => {
+            wall.x -= WALL_SPEED;
+        });
+
+        // 3. 牆壁生成與清理
+        walls = walls.filter(wall => wall.x + wall.width > 0); 
+
+        if (walls.length < 3) {
+            const lastWall = walls.length > 0 ? walls[walls.length - 1] : { x: canvas.width - WALL_SPACING };
+            if (lastWall.x + WALL_WIDTH + WALL_SPACING < canvas.width + WALL_WIDTH * 2) {
+                 walls.push(createWall());
+            }
+        }
+
+        // 4. 雲朵更新與生成
+        clouds.forEach(cloud => {
+            cloud.x -= cloud.speed; 
+        });
+        clouds = clouds.filter(cloud => cloud.x + cloud.width > 0); 
+
+        if (currentTime - lastCloudSpawnTime > CLOUD_SPAWN_INTERVAL) {
+            clouds.push(createCloud());
+            lastCloudSpawnTime = currentTime;
+        }
+        
+        // 5. 海洋移動
+        seaX -= WALL_SPEED * SEA_SPEED_FACTOR;
+        if (seaX <= -canvas.width) { // 當海洋完全移出畫面左側時重置
+            seaX = 0;
+        }
+
+
+        // 6. 碰撞檢測與得分
+        for (let i = 0; i < walls.length; i++) {
+            const wall = walls[i];
+
+            if (!wall.passed && player.x > wall.x + wall.width) {
+                score++;
+                scoreDisplay.textContent = `分數: ${score}`;
+                wall.passed = true;
+            }
+
+            if (player.x + player.width > wall.x && player.x < wall.x + wall.width) {
+                const topWall = { 
+                    x: wall.x, 
+                    y: 0, 
+                    width: wall.width, 
+                    height: wall.gapY 
+                };
+                const bottomWall = { 
+                    x: wall.x, 
+                    y: wall.gapY + wall.gapHeight, 
+                    width: wall.width, 
+                    height: canvas.height - (wall.gapY + wall.gapHeight)
+                };
+
+                if (checkCollision(player, topWall) || checkCollision(player, bottomWall)) {
+                    gameOver();
+                    return; 
+                }
+            }
+        }
+
+        // 7. 邊界檢查 (頂部、底部與海洋)
+        // 碰到海洋水面也算撞到底
+        if (player.y < 0 || player.y + player.height > canvas.height - SEA_HEIGHT) { 
+            gameOver();
+        }
+    }
+
+
+    function gameOver() {
+        isRunning = false;
+        cancelAnimationFrame(animationFrameId);
+
+        if (score > highscore) {
+            highscore = score;
+        }
+        
+        document.getElementById('message-title').textContent = '遊戲結束！';
+        document.getElementById('message-text').innerHTML = `你的分數: ${score}<br>最高分數: ${highscore}<br>再來一局吧！`;
+        startButton.textContent = '重新開始';
+        messageBox.style.display = 'block';
+    }
+    
+    // --- Game Loop ---
+
+    function gameLoop(currentTime) {
+        if (!isRunning) return;
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        // 繪製太陽 (在最底層)
+        drawSun();
+
+        // 繪製雲朵 (在牆壁和玩家後面)
+        clouds.forEach(drawCloud);
+        
+        // 繪製海洋 (在牆壁和玩家後面，但在雲朵前面)
+        drawSea();
+
+        updatePhysics(currentTime);
+
+        // 繪製所有物件
+        walls.forEach(drawWall);
+        drawPlayer();
+
+        animationFrameId = requestAnimationFrame(gameLoop);
+    }
+
+    function flap() {
+        if (!isRunning) return;
+        player.vy = FLAP_VELOCITY; 
+    }
+
+    function startGame() {
+        isRunning = true;
+        score = 0;
+        scoreDisplay.textContent = `分數: 0`;
+
+        player.x = PLAYER_X;
+        player.y = canvas.height / 2 - player.height / 2;
+        player.vy = 0; 
+        player.canFlap = true;
+
+        initializeWalls();
+        initializeClouds(); 
+        lastCloudSpawnTime = performance.now(); 
+        seaX = 0; // 重置海洋位置
+        
+        messageBox.style.display = 'none';
+        
+        animationFrameId = requestAnimationFrame(gameLoop);
+    }
+
+
+    // --- Input Handling ---
+
+    window.addEventListener('keydown', (e) => {
+        if (e.key === ' ') {
+            e.preventDefault(); 
+            if (isRunning && player.canFlap) {
+                flap();
+                player.canFlap = false; 
+            } else if (!isRunning) {
+                startGame();
+            }
+        }
+    });
+
+    window.addEventListener('keyup', (e) => {
+        if (e.key === ' ') {
+            player.canFlap = true; 
+        }
+    });
+
+    function handleTouchInput(event) {
+        event.preventDefault(); 
+        
+        if (!isRunning) {
+            startGame();
+            return;
+        }
+        
+        if (event.type === 'touchstart' || event.type === 'mousedown') {
+            flap();
+        } 
+    }
+
+    canvas.addEventListener('touchstart', handleTouchInput, false);
+    canvas.addEventListener('mousedown', handleTouchInput, false); 
+
+
+    // --- Initialization and Event Listeners ---
+    
+    function setupCanvas() {
+        const container = document.getElementById('game-container');
+        canvas.width = container.clientWidth;
+        canvas.height = container.clientHeight;
+        
+        if (isRunning) {
+            startGame();
+        } else {
+            player.x = PLAYER_X;
+            player.y = canvas.height / 2 - player.height / 2;
+            drawPlayer(); 
+            initializeClouds(); 
+            drawSun(); 
+            drawSea(); // 在菜單畫面也顯示海洋
+            clouds.forEach(drawCloud);
+        }
+        
+        messageBox.style.display = 'block';
+    }
+
+    startButton.addEventListener('click', startGame);
+
+    window.addEventListener('load', setupCanvas);
+    window.addEventListener('resize', setupCanvas);
+
+</script>
+</body>
+</html>
